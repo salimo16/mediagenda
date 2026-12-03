@@ -97,15 +97,23 @@ function parseVoiceDetails(value: string) {
   let phone = ""
   for (const marker of ["telephone", "portable", "numero", "tel"]) {
     const i = text.indexOf(marker)
-    if (i >= 0) { let digits = ""; for (const char of text.slice(i + marker.length)) { if (char >= "0" && char <= "9") digits += char; else if (digits.length >= 8) break } if (digits.length >= 9) { phone = digits; break } }
+    if (i >= 0) {
+      let digits = ""
+      for (const char of text.slice(i + marker.length).trimStart()) {
+        if (char >= "0" && char <= "9") digits += char
+        else if ((char === " " || char === "." || char === "-") && digits.length > 0) continue
+        else if (digits.length > 0) break
+      }
+      if (digits.startsWith("213") && digits.length === 12) digits = "0" + digits.slice(3)
+      if (digits.length === 9 && !digits.startsWith("0")) digits = "0" + digits
+      if (digits.length === 10 && digits.startsWith("0")) { phone = digits; break }
+    }
   }
-  if (phone.startsWith("213") && phone.length === 12) phone = "0" + phone.slice(3)
-  if (phone.length === 9 && !phone.startsWith("0")) phone = "0" + phone
   let birthDate = ""
-  const numericDate = text.match(/(d{1,2})[/.-](d{1,2})[/.-](d{4})/)
+  const numericDate = text.match(new RegExp("\\b(\\d{1,2})[/. -](\\d{1,2})[/. -](\\d{4})\\b"))
   if (numericDate) birthDate = numericDate[3] + "-" + numericDate[2].padStart(2, "0") + "-" + numericDate[1].padStart(2, "0")
-  const months: Record<string,string> = { janvier:"01", fevrier:"02", mars:"03", avril:"04", mai:"05", juin:"06", juillet:"07", aout:"08", septembre:"09", octobre:"10", novembre:"11", decembre:"12" }
-  const words = text.split(/s+/)
+  const months: Record<string, string> = { janvier:"01", fevrier:"02", mars:"03", avril:"04", mai:"05", juin:"06", juillet:"07", aout:"08", septembre:"09", octobre:"10", novembre:"11", decembre:"12" }
+  const words = text.split(new RegExp("\\s+"))
   for (let i=0;i<words.length-2;i++) { if (months[words[i+1]] && /^d{1,2}$/.test(words[i]) && /^d{4}$/.test(words[i+2])) birthDate = words[i+2] + "-" + months[words[i+1]] + "-" + words[i].padStart(2,"0") }
   const gender = text.includes("masculin") || text.includes("homme") ? "Homme" : text.includes("feminin") || text.includes("femme") ? "Femme" : ""
   let address = ""
