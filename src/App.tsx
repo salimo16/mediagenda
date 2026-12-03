@@ -6,9 +6,12 @@ import {
   savePatients,
   loadExams,
   saveExams,
+  loadReasons,
+  saveReasons,
   type Appointment,
   type Patient,
   type ExamItem,
+  type ReasonItem,
 } from './services/database'
 import { createEncryptedBackup, restoreEncryptedBackup } from './services/backup'
 
@@ -19,11 +22,24 @@ const initialAppointments: Appointment[] = [
   { id: 4, name: 'Nadia Amrani', phone: '0550000004', reason: 'Consultation', date: '2026-11-26', time: '11:00', duration: 45, status: 'Confirmé' },
 ]
 
+const initialReasons: ReasonItem[] = [
+  { id: 1, name: 'Consultation générale' },
+  { id: 2, name: 'Première consultation' },
+  { id: 3, name: 'Suivi médical' },
+  { id: 4, name: 'Contrôle' },
+  { id: 5, name: 'Renouvellement d’ordonnance' },
+  { id: 6, name: 'Consultation de prévention' },
+  { id: 7, name: 'Résultats d’analyses' },
+  { id: 8, name: 'Certificat médical' },
+  { id: 9, name: 'Autre motif' },
+]
+
 const menu = [
   'Tableau de bord',
   'Agenda',
   'Patients',
   'Examens',
+  'Paramètres',
   'Messages SMS',
   'Assistant vocal',
   'Sauvegarde',
@@ -51,15 +67,66 @@ function formatDate(date: Date) {
   }).format(date)
 }
 
+function normalizeVoiceText(value: string) {
+  let result = ""
+  for (const char of value.toLowerCase().normalize("NFD")) {
+    const code = char.charCodeAt(0)
+    if (code < 768 || code > 879) result += char
+  }
+  return result.trim()
+}
+function parseVoiceDetails(value: string) {
+  const text = normalizeVoiceText(value)
+  const patientIndex = text.indexOf("patient")
+  const appointmentIndex = text.indexOf("rendez vous pour ")
+  let name = ""
+  if (patientIndex >= 0) {
+    let rest = text.slice(patientIndex + 7).trim()
+    rest = rest.replace(/^(nouveau|nouvelle|un|une)s+/, "")
+    const markers = [" telephone", " portable", " numero", " ne le", " nee le", " sexe", " adresse"]
+    let end = rest.length
+    for (const marker of markers) { const i = rest.indexOf(marker); if (i >= 0 && i < end) end = i }
+    name = rest.slice(0, end).replace(/^[ ,:]+|[ ,:]+$/g, "").trim()
+  } else if (appointmentIndex >= 0) {
+    let rest = text.slice(appointmentIndex + 17).trim()
+    const markers = [" telephone", " portable", " numero", " le ", " demain", " aujourd", " motif", " raison"]
+    let end = rest.length
+    for (const marker of markers) { const i = rest.indexOf(marker); if (i >= 0 && i < end) end = i }
+    name = rest.slice(0, end).trim()
+  }
+  let phone = ""
+  for (const marker of ["telephone", "portable", "numero", "tel"]) {
+    const i = text.indexOf(marker)
+    if (i >= 0) { let digits = ""; for (const char of text.slice(i + marker.length)) { if (char >= "0" && char <= "9") digits += char; else if (digits.length >= 8) break } if (digits.length >= 9) { phone = digits; break } }
+  }
+  if (phone.startsWith("213") && phone.length === 12) phone = "0" + phone.slice(3)
+  if (phone.length === 9 && !phone.startsWith("0")) phone = "0" + phone
+  let birthDate = ""
+  const numericDate = text.match(/(d{1,2})[/.-](d{1,2})[/.-](d{4})/)
+  if (numericDate) birthDate = numericDate[3] + "-" + numericDate[2].padStart(2, "0") + "-" + numericDate[1].padStart(2, "0")
+  const months: Record<string,string> = { janvier:"01", fevrier:"02", mars:"03", avril:"04", mai:"05", juin:"06", juillet:"07", aout:"08", septembre:"09", octobre:"10", novembre:"11", decembre:"12" }
+  const words = text.split(/s+/)
+  for (let i=0;i<words.length-2;i++) { if (months[words[i+1]] && /^d{1,2}$/.test(words[i]) && /^d{4}$/.test(words[i+2])) birthDate = words[i+2] + "-" + months[words[i+1]] + "-" + words[i].padStart(2,"0") }
+  const gender = text.includes("masculin") || text.includes("homme") ? "Homme" : text.includes("feminin") || text.includes("femme") ? "Femme" : ""
+  let address = ""
+  const addressIndex = text.indexOf("adresse")
+  if (addressIndex >= 0) address = text.slice(addressIndex + 7).replace(/^[ ,:]+/, "").trim()
+  return { name, phone, birthDate, gender, address }
+}
 function App() {
   const [active, setActive] = useState('Agenda')
+  const [dashboardPeriod, setDashboardPeriod] = useState('month')
   const [view, setView] = useState('Semaine')
   const [currentDate, setCurrentDate] = useState(new Date())
    const [appointments, setAppointments] = useState<Appointment[]>([])
   const [patients, setPatients] = useState<Patient[]>([])
   const [exams, setExams] = useState<ExamItem[]>([])
+  const [reasons, setReasons] = useState<ReasonItem[]>([])
+  const [newReasonName, setNewReasonName] = useState('')
+  const [editingReasonId, setEditingReasonId] = useState<number | null>(null)
+  const [editingReasonName, setEditingReasonName] = useState('')
   const [newExamName, setNewExamName] = useState('')
-  const [patientForm, setPatientForm] = useState<Patient>({ id: 0, name: '', phone: '', birthDate: '', gender: '', address: '' })
+  const [patientForm, setPatientForm] = useState<Patient>({ id: 0, name: '', phone: '', secondaryPhone: '', birthDate: '', gender: '', address: '' })
   const [editingPatientId, setEditingPatientId] = useState<number | null>(null)
   const [showPatientForm, setShowPatientForm] = useState(false)
   const [dbReady, setDbReady] = useState(false)
@@ -144,12 +211,36 @@ function App() {
       recorderRef.current = recorder
       recorder.start()
       setVoiceRecording(true)
-      setVoiceMessage('Enregistrement en cours. Ne prononcez pas le nom ni le prénom du patient.')
+      setVoiceMessage('Enregistrement en cours. Dictez les informations nécessaires, puis vérifiez la transcription.')
     } catch (error) {
       setVoiceMessage(error instanceof Error && error.name === 'NotAllowedError' ? 'Accès au microphone refusé. Autorisez le microphone dans le navigateur.' : 'Impossible de démarrer le microphone. Vérifiez son branchement et les autorisations.')
     }
   }
 
+  function fillAppointmentFromVoice() {
+    if (!voiceTranscript.trim()) { setVoiceMessage("Dictez ou saisissez d’abord une transcription."); return }
+    const details = parseVoiceDetails(voiceTranscript)
+    if (!details.name && !details.phone) { setVoiceMessage("Nom ou téléphone non reconnu. Corrigez la transcription ou dictez « rendez-vous pour… téléphone… »."); return }
+    const patient = patients.find(item => details.name && normalizeVoiceText(item.name) === normalizeVoiceText(details.name))
+    const defaultReason = reasons.find(reason => reason.name === "Consultation générale")?.name || reasons[0]?.name || "Consultation"
+    setEditingId(null)
+    setReasonChoice(defaultReason)
+    setCustomReason("")
+    setForm({ ...emptyForm, name: patient?.name || details.name, phone: details.phone || patient?.phone || "", patientId: patient?.id, reason: defaultReason })
+    setActive("Agenda")
+    setShowForm(true)
+    setVoiceMessage(patient ? "Patient existant reconnu. Vérifiez les informations du rendez-vous." : "Formulaire de rendez-vous prérempli. Vérifiez les informations avant enregistrement.")
+  }
+  function fillPatientFromVoice() {
+    if (!voiceTranscript.trim()) { setVoiceMessage("Dictez ou saisissez d’abord une transcription."); return }
+    const details = parseVoiceDetails(voiceTranscript)
+    if (!details.name && !details.phone) { setVoiceMessage("Nom ou téléphone non reconnu. Vérifiez la transcription."); return }
+    setEditingPatientId(null)
+    setPatientForm({ id: 0, name: details.name, phone: details.phone, secondaryPhone: "", birthDate: details.birthDate, gender: details.gender, address: details.address })
+    setActive("Patients")
+    setShowPatientForm(true)
+    setVoiceMessage("Fiche patient préremplie. Complétez les informations manquantes puis enregistrez.")
+  }
   function stopVoiceRecording() {
     if (recorderRef.current?.state === 'recording') recorderRef.current.stop()
   }
@@ -169,6 +260,8 @@ function App() {
   }
 
   const [form, setForm] = useState<Omit<Appointment, 'id'>>({ ...emptyForm })
+  const [reasonChoice, setReasonChoice] = useState('')
+  const [customReason, setCustomReason] = useState('')
 
   useEffect(() => {
     loadAppointments()
@@ -177,6 +270,13 @@ function App() {
         setPatients(savedPatients)
         const savedExams = await loadExams()
         setExams(savedExams)
+        const savedReasons = await loadReasons()
+        if (savedReasons.length > 0) {
+          setReasons(savedReasons)
+        } else {
+          await saveReasons(initialReasons)
+          setReasons(initialReasons)
+        }
         if (saved.length > 0) {
           setAppointments(saved)
         } else {
@@ -208,6 +308,30 @@ function App() {
     saveExams(exams).catch(error => console.error('Erreur de sauvegarde des examens :', error))
   }, [exams, dbReady])
 
+  useEffect(() => {
+    if (!dbReady) return
+    saveReasons(reasons).catch(error => console.error('Erreur de sauvegarde des motifs :', error))
+  }, [reasons, dbReady])
+
+
+  const periodNow = new Date()
+  const periodToday = dateKey(periodNow)
+  let periodStart = ""
+  let periodEnd = ""
+  if (dashboardPeriod === "today") { periodStart = periodToday; periodEnd = periodToday }
+  if (dashboardPeriod === "week") { periodStart = dateKey(new Date(periodNow.getFullYear(), periodNow.getMonth(), periodNow.getDate() - 6)); periodEnd = periodToday }
+  if (dashboardPeriod === "month") { periodStart = periodToday.slice(0, 7) + "-01"; periodEnd = dateKey(new Date(periodNow.getFullYear(), periodNow.getMonth() + 1, 0)) }
+  if (dashboardPeriod === "year") { periodStart = periodNow.getFullYear() + "-01-01"; periodEnd = periodNow.getFullYear() + "-12-31" }
+  const inDashboardPeriod = (value: string) => (!periodStart || value >= periodStart) && (!periodEnd || value <= periodEnd)
+  const dashboardAppointments = appointments.filter(item => inDashboardPeriod(item.date))
+  const dashboardNewPatients = patients.filter(patient => patient.createdAt && inDashboardPeriod(patient.createdAt.slice(0, 10))).length
+  const dashboardStatusCounts = ["Confirmé", "En attente", "Annulé", "Absent"].map(status => ({ status, count: dashboardAppointments.filter(item => item.status === status).length }))
+  const dashboardReasonCounts = Array.from(new Set(dashboardAppointments.map(item => item.reason.trim()).filter(Boolean))).map(reason => ({ reason, count: dashboardAppointments.filter(item => item.reason.trim() === reason).length })).sort((a, b) => b.count - a.count)
+  const dashboardGenderCounts = ["Homme", "Femme"].map(gender => ({ gender, count: patients.filter(patient => patient.gender === gender).length }))
+  const patientAge = (birthDate: string) => { if (!birthDate) return null; const birth = new Date(birthDate + "T00:00:00"); if (Number.isNaN(birth.getTime())) return null; let age = periodNow.getFullYear() - birth.getFullYear(); if (periodNow.getMonth() < birth.getMonth() || (periodNow.getMonth() === birth.getMonth() && periodNow.getDate() < birth.getDate())) age--; return age >= 0 ? age : null }
+  const ageBands = [{ label: "0–14 ans", min: 0, max: 14 }, { label: "15–24 ans", min: 15, max: 24 }, { label: "25–44 ans", min: 25, max: 44 }, { label: "45–64 ans", min: 45, max: 64 }, { label: "65 ans et plus", min: 65, max: 200 }]
+  const dashboardAgeCounts = ageBands.map(band => ({ label: band.label, count: patients.filter(patient => { const age = patientAge(patient.birthDate); return age !== null && age >= band.min && age <= band.max }).length }))
+  const dashboardAddressCounts = Array.from(new Set(patients.map(patient => patient.address.trim()).filter(Boolean))).map(address => ({ address, count: patients.filter(patient => patient.address.trim() === address).length })).sort((a, b) => b.count - a.count)
 
   const openNewPatientForm = () => {
     setEditingPatientId(null)
@@ -227,7 +351,7 @@ function App() {
     if (editingPatientId !== null) {
       setPatients(old => old.map(patient => patient.id === editingPatientId ? { ...patientForm, id: editingPatientId } : patient))
     } else {
-      setPatients(old => [...old, { ...patientForm, id: Date.now() }])
+      setPatients(old => [...old, { ...patientForm, id: Date.now(), createdAt: new Date().toISOString() }])
     }
     setShowPatientForm(false)
   }
@@ -255,6 +379,46 @@ function App() {
     }
   }
 
+  const addReason = () => {
+    const name = newReasonName.trim()
+    if (!name) return
+    if (reasons.some(reason => reason.name.trim().toLocaleLowerCase('fr') === name.toLocaleLowerCase('fr'))) {
+      window.alert('Ce motif existe déjà dans le catalogue.')
+      return
+    }
+    setReasons(old => [...old, { id: Date.now(), name }])
+    setNewReasonName('')
+  }
+
+  const startEditReason = (reason: ReasonItem) => {
+    setEditingReasonId(reason.id)
+    setEditingReasonName(reason.name)
+  }
+
+  const cancelEditReason = () => {
+    setEditingReasonId(null)
+    setEditingReasonName('')
+  }
+
+  const saveReason = (id: number) => {
+    const name = editingReasonName.trim()
+    if (!name) { window.alert('Le nom du motif est obligatoire.'); return }
+    if (reasons.some(reason => reason.id !== id && reason.name.trim().toLocaleLowerCase('fr') === name.toLocaleLowerCase('fr'))) {
+      window.alert('Ce motif existe déjà dans le catalogue.')
+      return
+    }
+    setReasons(old => old.map(reason => reason.id === id ? { ...reason, name } : reason))
+    cancelEditReason()
+  }
+
+  const deleteReason = (id: number) => {
+    const reason = reasons.find(item => item.id === id)
+    if (!reason) return
+    if (!window.confirm('Supprimer « ' + reason.name + ' » du catalogue ? Les rendez-vous déjà enregistrés conserveront leur motif.')) return
+    setReasons(old => old.filter(item => item.id !== id))
+    if (editingReasonId === id) cancelEditReason()
+  }
+
   const changeDate = (amount: number) => {
     const next = new Date(currentDate)
     if (view === 'Mois') next.setMonth(next.getMonth() + amount)
@@ -265,26 +429,36 @@ function App() {
 
   const openNewForm = (date = dateKey(currentDate)) => {
     setEditingId(null)
-    setForm({ ...emptyForm, date })
+    const defaultReason = reasons.find(reason => reason.name === 'Consultation générale')?.name || reasons[0]?.name || 'Consultation'
+    setReasonChoice(defaultReason)
+    setCustomReason('')
+    setForm({ ...emptyForm, reason: defaultReason, date })
     setShowForm(true)
   }
 
   const openEditForm = (appointment: Appointment) => {
     setEditingId(appointment.id)
+    const isListed = reasons.some(reason => reason.name === appointment.reason)
+    setReasonChoice(isListed ? appointment.reason : '__custom__')
+    setCustomReason(isListed ? '' : appointment.reason)
     setForm({ ...appointment })
     setShowForm(true)
   }
 
   const saveAppointment = (e: React.FormEvent) => {
     e.preventDefault()
-    if (!form.name.trim() || !form.date || !form.time) return
+    const finalReason = form.reason.trim()
+    if (!form.name.trim() || !finalReason || !form.date || !form.time) {
+      window.alert('Veuillez renseigner le nom, le motif, la date et l’heure.')
+      return
+    }
 
     if (editingId !== null) {
       setAppointments(old => old.map(a =>
-        a.id === editingId ? { ...form, id: editingId } : a
+        a.id === editingId ? { ...form, reason: finalReason, id: editingId } : a
       ))
     } else {
-      setAppointments(old => [...old, { ...form, id: Date.now() }])
+      setAppointments(old => [...old, { ...form, reason: finalReason, id: Date.now() }])
     }
 
     setShowForm(false)
@@ -415,7 +589,23 @@ function App() {
           </div>
         </header>
 
-        {active === 'Agenda' ? (
+        {active === 'Tableau de bord' ? (
+          <div className='space-y-6'>
+            <section className='flex flex-wrap gap-2'>
+              {[{id:'today',label:'Aujourd’hui'},{id:'week',label:'7 derniers jours'},{id:'month',label:'Ce mois'},{id:'year',label:'Cette année'},{id:'all',label:'Toute la période'}].map(period => <button key={period.id} onClick={() => setDashboardPeriod(period.id)} className={'rounded-xl px-4 py-2 text-sm font-medium ' + (dashboardPeriod === period.id ? 'bg-blue-600 text-white' : 'border bg-white text-slate-600')}>{period.label}</button>)}
+            </section>
+            <section className='grid grid-cols-1 gap-4 sm:grid-cols-3'>
+              {[{label:'Rendez-vous',value:dashboardAppointments.length},{label:'Patients enregistrés',value:patients.length},{label:'Nouveaux patients',value:dashboardNewPatients}].map(item => <div key={item.label} className='rounded-2xl border bg-white p-5 shadow-sm'><p className='text-sm text-slate-500'>{item.label}</p><p className='mt-2 text-3xl font-bold text-slate-900'>{item.value}</p></div>)}
+            </section>
+            <section className='grid grid-cols-1 gap-5 lg:grid-cols-2'>
+              <div className='rounded-2xl border bg-white p-5 shadow-sm'><h3 className='mb-5 font-bold'>Statut des rendez-vous</h3><div className='space-y-5'>{dashboardStatusCounts.map(item => {const colors = {'Confirmé':'bg-emerald-500','En attente':'bg-amber-500','Annulé':'bg-rose-500','Absent':'bg-slate-500'};const total = Math.max(...dashboardStatusCounts.map(x => x.count),1);return <div key={item.status}><div className='mb-2 flex items-center justify-between text-sm'><span className='font-medium text-slate-700'>{item.status}</span><strong className='text-slate-900'>{item.count}</strong></div><div className='h-3 overflow-hidden rounded-full bg-slate-100'><div className={'h-full rounded-full transition-all '+(colors[item.status as keyof typeof colors] || 'bg-slate-500')} style={{width:(item.count/total*100)+'%'}} /></div></div>})}</div></div>
+              <div className='rounded-2xl border bg-white p-5 shadow-sm'><h3 className='mb-5 font-bold'>Motifs de consultation</h3>{dashboardReasonCounts.length ? <div className='space-y-5'>{dashboardReasonCounts.map(item => {const maxCount=Math.max(...dashboardReasonCounts.map(x=>x.count),1);return <div key={item.reason}><div className='mb-2 flex items-center justify-between gap-3 text-sm'><span className='font-medium text-slate-700'>{item.reason}</span><strong className='shrink-0 text-slate-900'>{item.count}</strong></div><div className='h-3 overflow-hidden rounded-full bg-slate-100'><div className='h-full rounded-full bg-blue-500 transition-all' style={{width:(item.count/maxCount*100)+'%'}} /></div></div>})}</div> : <p className='text-sm text-slate-500'>Aucune consultation sur cette période.</p>}</div>
+              <div className='rounded-2xl border bg-white p-5 shadow-sm'><h3 className='mb-5 font-bold'>Répartition par sexe</h3><div className='space-y-5'>{dashboardGenderCounts.map(item => {const total=Math.max(dashboardGenderCounts.reduce((sum,x)=>sum+x.count,0),1);const color=item.gender==='Homme'?'bg-blue-500':'bg-pink-500';return <div key={item.gender}><div className='mb-2 flex items-center justify-between text-sm'><span className='font-medium text-slate-700'>{item.gender}</span><strong>{item.count} ({Math.round(item.count/total*100)}%)</strong></div><div className='h-3 overflow-hidden rounded-full bg-slate-100'><div className={'h-full rounded-full transition-all '+color} style={{width:(item.count/total*100)+'%'}} /></div></div>})}</div></div>
+              <div className='rounded-2xl border bg-white p-5 shadow-sm'><h3 className='mb-5 font-bold'>Répartition par âge</h3><div className='space-y-5'>{dashboardAgeCounts.map(item => {const total=Math.max(dashboardAgeCounts.reduce((sum,x)=>sum+x.count,0),1);const percentage=Math.round(item.count/total*100);return <div key={item.label}><div className='mb-2 flex items-center justify-between gap-3 text-sm'><span className='font-medium text-slate-700'>{item.label}</span><strong className='shrink-0'>{item.count} ({percentage}%)</strong></div><div className='h-3 overflow-hidden rounded-full bg-slate-100'><div className='h-full rounded-full bg-cyan-500 transition-all' style={{width:percentage+'%'}} /></div></div>})}</div></div>
+              <div className='rounded-2xl border bg-white p-5 shadow-sm lg:col-span-2'><h3 className='mb-5 font-bold'>Répartition par adresse / foyer</h3>{dashboardAddressCounts.length ? <div className='space-y-5'>{dashboardAddressCounts.map(item => {const maxCount=Math.max(...dashboardAddressCounts.map(x=>x.count),1);const percentage=Math.round(item.count/maxCount*100);return <div key={item.address}><div className='mb-2 flex items-center justify-between gap-3 text-sm'><span className='font-medium text-slate-700'>{item.address}</span><strong className='shrink-0'>{item.count} patient(s)</strong></div><div className='h-3 overflow-hidden rounded-full bg-slate-100'><div className='h-full rounded-full bg-indigo-500 transition-all' style={{width:percentage+'%'}} /></div></div>})}</div> : <p className='text-sm text-slate-500'>Aucune adresse renseignée.</p>}</div>
+            </section>
+          </div>
+        ) : active === 'Agenda' ? (
           <>
             <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -527,12 +717,15 @@ function App() {
                   <label className='text-sm font-medium text-slate-700'>Téléphone
                     <input value={patientForm.phone} onChange={e => setPatientForm(old => ({...old,phone:e.target.value}))} className='mt-1 w-full rounded-lg border border-slate-300 p-2.5' />
                   </label>
+                  <label className='text-sm font-medium text-slate-700'>Deuxième téléphone (facultatif)
+                    <input value={patientForm.secondaryPhone || ''} onChange={e => setPatientForm(old => ({...old,secondaryPhone:e.target.value}))} className='mt-1 w-full rounded-lg border border-slate-300 p-2.5' placeholder='Deuxième numéro' />
+                  </label>
                   <label className='text-sm font-medium text-slate-700'>Date de naissance
                     <input type='date' value={patientForm.birthDate} onChange={e => setPatientForm(old => ({...old,birthDate:e.target.value}))} className='mt-1 w-full rounded-lg border border-slate-300 p-2.5' />
                   </label>
                   <label className='text-sm font-medium text-slate-700'>Sexe
-                    <select value={patientForm.gender} onChange={e => setPatientForm(old => ({...old,gender:e.target.value}))} className='mt-1 w-full rounded-lg border border-slate-300 p-2.5'>
-                      <option value=''>Non renseigné</option>
+                    <select required value={patientForm.gender} onChange={e => setPatientForm(old => ({...old,gender:e.target.value}))} className='mt-1 w-full rounded-lg border border-slate-300 p-2.5'>
+                      <option value=''>Sélectionner le sexe</option>
                       <option value='Homme'>Homme</option>
                       <option value='Femme'>Femme</option>
                     </select>
@@ -599,6 +792,43 @@ function App() {
               ))}
             </div>
           </section>
+        ) : active === 'Paramètres' ? (
+          <section className='max-w-2xl space-y-5'>
+            <div>
+              <h3 className='text-xl font-semibold text-slate-800'>Paramètres</h3>
+              <p className='mt-1 text-sm text-slate-500'>Gérez les motifs proposés lors de la création des rendez-vous.</p>
+            </div>
+            <div className='space-y-3 rounded-xl border border-slate-200 bg-white p-4'>
+              <h4 className='font-semibold text-slate-800'>Motifs de consultation</h4>
+              <div className='flex flex-col gap-3 sm:flex-row'>
+                <input value={newReasonName} onChange={event => setNewReasonName(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); addReason() } }} placeholder='Nom du nouveau motif' className='min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2' />
+                <button type='button' onClick={addReason} className='rounded-lg bg-blue-600 px-4 py-2 font-medium text-white'>Ajouter</button>
+              </div>
+              <div className='space-y-2'>
+                {reasons.length === 0 ? <p className='py-3 text-sm text-slate-500'>Aucun motif dans le catalogue.</p> : reasons.map(reason => (
+                  <div key={reason.id} className='flex flex-col gap-2 border-b border-slate-100 py-3 last:border-0 sm:flex-row sm:items-center'>
+                    {editingReasonId === reason.id ? (
+                      <>
+                        <input value={editingReasonName} onChange={event => setEditingReasonName(event.target.value)} className='min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm' />
+                        <div className='flex gap-2'>
+                          <button type='button' onClick={() => saveReason(reason.id)} className='rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white'>Enregistrer</button>
+                          <button type='button' onClick={cancelEditReason} className='rounded-lg border border-slate-300 px-3 py-2 text-sm'>Annuler</button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <span className='min-w-0 flex-1 text-sm text-slate-700'>{reason.name}</span>
+                        <div className='flex gap-3'>
+                          <button type='button' onClick={() => startEditReason(reason)} className='text-sm font-medium text-blue-600'>Modifier</button>
+                          <button type='button' onClick={() => deleteReason(reason.id)} className='text-sm font-medium text-red-600'>Supprimer</button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
         ) : active === 'Messages SMS' ? (
           <section className='space-y-5'>
             <div>
@@ -630,6 +860,7 @@ function App() {
                     <div className='flex flex-wrap gap-2'>
                       {appointment.phone ? <a href={'sms:' + appointment.phone + '?body=' + encodeURIComponent(selectedSmsAppointmentId === appointment.id ? smsMessage : (appointment.smsDraft || ('Bonjour ' + appointment.name + ', nous vous rappelons votre rendez-vous du ' + appointment.date + ' à ' + appointment.time + '.' + (appointment.exams && appointment.exams.length > 0 ? ' Pensez à apporter : ' + appointment.exams.join(', ') + '.' : ''))))} className='rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white'>SMS</a> : null}
                       {appointment.phone ? <a href={'tel:' + appointment.phone} className='rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white'>☎ Appeler</a> : null}
+                      {patients.find(patient => patient.id === appointment.patientId)?.secondaryPhone ? <><p className='w-full text-sm text-slate-500'>Deuxième numéro : {patients.find(patient => patient.id === appointment.patientId)?.secondaryPhone}</p><a href={'sms:' + patients.find(patient => patient.id === appointment.patientId)?.secondaryPhone + '?body=' + encodeURIComponent(selectedSmsAppointmentId === appointment.id ? smsMessage : (appointment.smsDraft || ('Bonjour ' + appointment.name + ', nous vous rappelons votre rendez-vous du ' + appointment.date + ' à ' + appointment.time + '.')))} className='rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white'>SMS – 2e numéro</a><a href={'tel:' + patients.find(patient => patient.id === appointment.patientId)?.secondaryPhone} className='rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white'>☎ Appeler – 2e numéro</a></> : null}
                     </div>
                     <button type='button' onClick={() => { setSelectedSmsAppointmentId(appointment.id); setSmsMessage(appointment.smsDraft || ('Bonjour ' + appointment.name + ', nous vous rappelons votre rendez-vous du ' + appointment.date + ' à ' + appointment.time + '.' + (appointment.exams && appointment.exams.length > 0 ? ' Pensez à apporter : ' + appointment.exams.join(', ') + '.' : ''))); }} className='rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white'>{appointment.smsDraft ? 'Modifier le brouillon' : 'Préparer le SMS'}</button>
                     {selectedSmsAppointmentId === appointment.id ? (
@@ -652,7 +883,7 @@ function App() {
     <p className="mt-1 text-sm text-slate-500">Dictez les informations du rendez-vous. Vous pourrez relire et corriger la transcription.</p>
   </div>
   <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900">
-    Confidentialité : ne prononcez jamais le nom, le prénom ou le numéro de téléphone du patient. L’audio est transmis au service de transcription pour être converti en texte. Évitez également toute information que vous ne souhaitez pas transmettre.
+    Confidentialité : l’audio est transmis via votre fonction Netlify au service OpenAI pour transcription. Les noms, numéros de téléphone et informations médicales dictés sont donc transmis à ce service. Assurez-vous que cet usage est autorisé et conforme à vos obligations de confidentialité.
   </div>
   <div>
     <label className="mb-2 block text-sm font-medium text-slate-700">Code d’accès</label>
@@ -668,6 +899,10 @@ function App() {
   <div>
     <label className="mb-2 block text-sm font-medium text-slate-700">Texte transcrit (modifiable)</label>
     <textarea value={voiceTranscript} onChange={e => setVoiceTranscript(e.target.value)} rows={7} placeholder="La transcription apparaîtra ici. Relisez-la et corrigez-la avant de l’utiliser." className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
+  <div className="flex flex-wrap gap-3">
+    <button type="button" onClick={fillAppointmentFromVoice} disabled={!voiceTranscript.trim() || voiceTranscribing} className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">Préremplir un rendez-vous</button>
+    <button type="button" onClick={fillPatientFromVoice} disabled={!voiceTranscript.trim() || voiceTranscribing} className="rounded-xl border border-slate-300 px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Préremplir une fiche patient</button>
+  </div>
   </div>
 </section>
 ) : active === 'Sauvegarde' ? (
@@ -723,8 +958,12 @@ function App() {
               <label className="text-sm font-medium">Téléphone
                 <input value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} className="mt-1 w-full rounded-lg border p-3 font-normal outline-none focus:border-blue-500" placeholder="05..." />
               </label>
-              <label className="text-sm font-medium">Motif
-                <input value={form.reason} onChange={e => setForm({ ...form, reason: e.target.value })} className="mt-1 w-full rounded-lg border p-3 font-normal outline-none focus:border-blue-500" />
+              <label className='text-sm font-medium'>Motif
+                <select required value={reasonChoice} onChange={e => { const value = e.target.value; setReasonChoice(value); if (value === '__custom__') { setCustomReason(''); setForm(old => ({ ...old, reason: '' })) } else { setCustomReason(''); setForm(old => ({ ...old, reason: value })) } }} className='mt-1 w-full rounded-lg border p-3 font-normal outline-none focus:border-blue-500'>
+                  {reasons.map(reason => <option key={reason.id} value={reason.name}>{reason.name}</option>) }
+                  <option value='__custom__'>Saisir un autre motif...</option>
+                </select>
+                {reasonChoice === '__custom__' && <input required value={customReason} onChange={e => { setCustomReason(e.target.value); setForm(old => ({ ...old, reason: e.target.value })) }} placeholder='Précisez le motif du rendez-vous' className='mt-2 w-full rounded-lg border p-3 font-normal outline-none focus:border-blue-500' />}
               </label>
               <label className="text-sm font-medium">Date
                 <input required type="date" value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} className="mt-1 w-full rounded-lg border p-3 font-normal outline-none focus:border-blue-500" />
