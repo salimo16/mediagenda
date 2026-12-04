@@ -1,3 +1,4 @@
+import { parseVoiceDetails } from './voiceParser'
 import { useEffect, useRef, useState } from 'react'
 import {
   loadAppointments,
@@ -74,86 +75,6 @@ function normalizeVoiceText(value: string) {
     if (code < 768 || code > 879) result += char
   }
   return result.trim()
-}
-function parseVoiceDetails(value: string) {
-  const text = normalizeVoiceText(value)
-  const patientIndex = text.indexOf("patient")
-  const appointmentIndex = text.indexOf("rendez vous pour ")
-  let name = ""
-  if (patientIndex >= 0) {
-    let rest = text.slice(patientIndex + 7).trim()
-    rest = rest.replace(/^(nouveau|nouvelle|un|une)s+/, "")
-    const markers = [" telephone", " portable", " numero", " ne le", " nee le", " sexe", " adresse"]
-    let end = rest.length
-    for (const marker of markers) { const i = rest.indexOf(marker); if (i >= 0 && i < end) end = i }
-    name = rest.slice(0, end).replace(/^[ ,:]+|[ ,:]+$/g, "").trim()
-  } else if (appointmentIndex >= 0) {
-    let rest = text.slice(appointmentIndex + 17).trim()
-    const markers = [" telephone", " portable", " numero", " le ", " demain", " aujourd", " motif", " raison"]
-    let end = rest.length
-    for (const marker of markers) { const i = rest.indexOf(marker); if (i >= 0 && i < end) end = i }
-    name = rest.slice(0, end).trim()
-  }
-  let phone = ""
-  for (const marker of ["telephone", "portable", "numero", "tel"]) {
-    const i = text.indexOf(marker)
-    if (i >= 0) {
-      let digits = ""
-      for (const char of text.slice(i + marker.length).trimStart()) {
-        if (char >= "0" && char <= "9") digits += char
-        else if ((char === " " || char === "." || char === "-") && digits.length > 0) continue
-        else if (digits.length > 0) break
-      }
-      if (digits.startsWith("213") && digits.length === 12) digits = "0" + digits.slice(3)
-      if (digits.length === 9 && !digits.startsWith("0")) digits = "0" + digits
-      if (digits.length === 10 && digits.startsWith("0")) { phone = digits; break }
-    }
-  }
-  let secondaryPhone = ""
-  for (const marker of ["deuxieme telephone", "second telephone", "telephone secondaire", "autre numero", "deuxieme numero"]) {
-    const i = text.indexOf(marker);
-    if (i < 0) continue;
-    let digits = "";
-    for (const char of text.slice(i + marker.length).trimStart()) {
-      if (char >= "0" && char <= "9") digits += char;
-      else if ((char === " " || char === "." || char === "-") && digits.length > 0) continue;
-      else if (digits.length > 0) break;
-    }
-    if (digits.startsWith("213") && digits.length === 12) digits = "0" + digits.slice(3);
-    if (digits.length === 9 && !digits.startsWith("0")) digits = "0" + digits;
-    if (digits.length === 10 && digits.startsWith("0")) { secondaryPhone = digits; break; }
-  }
-  let birthDate = "";
-  const months: Record<string, string> = { janvier:"01", fevrier:"02", mars:"03", avril:"04", mai:"05", juin:"06", juillet:"07", aout:"08", septembre:"09", octobre:"10", novembre:"11", decembre:"12" };
-  const words = text.split(" ");
-  for (let k = 0; k < words.length; k++) {
-    const token = words[k].replace(",", "").replace(";", "").replace(":", "");
-    const parts = [];
-    let part = "";
-    for (const ch of token) {
-      if (ch === "/" || ch === "." || ch === "-") { parts.push(part); part = ""; }
-      else part += ch;
-    }
-    parts.push(part);
-    if (parts.length === 3 && parts[0].length >= 1 && parts[0].length <= 2 && parts[1].length >= 1 && parts[1].length <= 2 && parts[2].length === 4) {
-      const day = Number(parts[0]); const month = Number(parts[1]); const year = Number(parts[2]);
-      if (day >= 1 && day <= 31 && month >= 1 && month <= 12) birthDate = year + "-" + String(month).padStart(2, "0") + "-" + String(day).padStart(2, "0");
-    }
-    const monthName = (words[k + 1] || "").replace(",", "").replace(";", "").replace(":", "").replace(".", "");
-    const yearWord = (words[k + 2] || "").replace(",", "").replace(";", "").replace(".", "");
-    const dayWord = token;
-    if (months[monthName] && dayWord.length <= 2 && dayWord.length >= 1 && yearWord.length === 4 && !isNaN(Number(dayWord)) && !isNaN(Number(yearWord))) {
-      const day = Number(dayWord);
-      if (day >= 1 && day <= 31) birthDate = yearWord + "-" + months[monthName] + "-" + String(day).padStart(2, "0");
-    }
-  }
-  const gender = text.includes("masculin") || text.includes("homme") ? "Homme" : text.includes("feminin") || text.includes("femme") ? "Femme" : ""
-  let address = ""
-  const addressIndex = text.indexOf("adresse")
-  if (addressIndex >= 0) address = text.slice(addressIndex + 7).replace(/^[ ,:]+/, "").trim()
-  const emailMatch = text.match(/[a-z0-9._%+-]+@[a-z0-9.-]+.[a-z]{2,}/i)
-  const email = emailMatch ? emailMatch[0] : ""
-  return { name, phone, secondaryPhone, birthDate, gender, address, email }
 }
 function App() {
   const [active, setActive] = useState('Agenda')
