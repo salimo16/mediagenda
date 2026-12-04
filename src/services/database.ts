@@ -15,6 +15,7 @@ export type Appointment = {
   smsReminderValue?: number
   smsReminderUnit?: "minutes" | "hours" | "days" | "weeks" | "months"
   smsDraft?: string
+  emailDraft?: string
 }
 
 export type Patient = {
@@ -22,6 +23,7 @@ export type Patient = {
   name: string
   phone: string
   secondaryPhone?: string
+  email?: string
   birthDate: string
   gender: string
   address: string

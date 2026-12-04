@@ -119,7 +119,9 @@ function parseVoiceDetails(value: string) {
   let address = ""
   const addressIndex = text.indexOf("adresse")
   if (addressIndex >= 0) address = text.slice(addressIndex + 7).replace(/^[ ,:]+/, "").trim()
-  return { name, phone, birthDate, gender, address }
+  const emailMatch = text.match(/[a-z0-9._%+-]+@[a-z0-9.-]+.[a-z]{2,}/i)
+  const email = emailMatch ? emailMatch[0] : ""
+  return { name, phone, birthDate, gender, address, email }
 }
 function App() {
   const [active, setActive] = useState('Agenda')
@@ -134,7 +136,7 @@ function App() {
   const [editingReasonId, setEditingReasonId] = useState<number | null>(null)
   const [editingReasonName, setEditingReasonName] = useState('')
   const [newExamName, setNewExamName] = useState('')
-  const [patientForm, setPatientForm] = useState<Patient>({ id: 0, name: '', phone: '', secondaryPhone: '', birthDate: '', gender: '', address: '' })
+  const [patientForm, setPatientForm] = useState<Patient>({ id: 0, name: '', phone: '', secondaryPhone: '', email: '', birthDate: '', gender: '', address: '' })
   const [editingPatientId, setEditingPatientId] = useState<number | null>(null)
   const [showPatientForm, setShowPatientForm] = useState(false)
   const [dbReady, setDbReady] = useState(false)
@@ -145,6 +147,9 @@ function App() {
   const [selectedSmsAppointmentId, setSelectedSmsAppointmentId] = useState<number | null>(null)
   const [smsSaveNotice, setSmsSaveNotice] = useState<number | null>(null)
   const [smsMessage, setSmsMessage] = useState('')
+  const [selectedEmailAppointmentId, setSelectedEmailAppointmentId] = useState<number | null>(null)
+  const [emailSaveNotice, setEmailSaveNotice] = useState<number | null>(null)
+  const [emailMessage, setEmailMessage] = useState('')
   const [smsSearch, setSmsSearch] = useState('')
   const [voiceAccessCode, setVoiceAccessCode] = useState('')
   const [voiceRecording, setVoiceRecording] = useState(false)
@@ -244,7 +249,7 @@ function App() {
     const details = parseVoiceDetails(voiceTranscript)
     if (!details.name && !details.phone) { setVoiceMessage("Nom ou téléphone non reconnu. Vérifiez la transcription."); return }
     setEditingPatientId(null)
-    setPatientForm({ id: 0, name: details.name, phone: details.phone, secondaryPhone: "", birthDate: details.birthDate, gender: details.gender, address: details.address })
+    setPatientForm({ id: 0, name: details.name, phone: details.phone, secondaryPhone: "", email: details.email, birthDate: details.birthDate, gender: details.gender, address: details.address })
     setActive("Patients")
     setShowPatientForm(true)
     setVoiceMessage("Fiche patient préremplie. Complétez les informations manquantes puis enregistrez.")
@@ -343,7 +348,7 @@ function App() {
 
   const openNewPatientForm = () => {
     setEditingPatientId(null)
-    setPatientForm({ id: 0, name: '', phone: '', birthDate: '', gender: '', address: '' })
+    setPatientForm({ id: 0, name: '', phone: '', secondaryPhone: '', email: '', birthDate: '', gender: '', address: '' })
     setShowPatientForm(true)
   }
 
@@ -598,8 +603,20 @@ function App() {
         </header>
 
         {active === 'Tableau de bord' ? (
-          <div className='space-y-6'>
-            <section className='flex flex-wrap gap-2'>
+          <>
+            <style>{ "@media print { body * { visibility: hidden !important; } .dashboard-print-area, .dashboard-print-area * { visibility: visible !important; } .dashboard-print-area { position: absolute; left: 0; top: 0; width: 100%; padding: 20px; } .dashboard-print-controls, .dashboard-print-button { display: none !important; } }" }</style>
+            <div className="mb-4 flex justify-end dashboard-print-button">
+              <button onClick={() => window.print()} className="rounded-xl bg-cyan-700 px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-cyan-800">
+                Imprimer les statistiques
+              </button>
+            </div>
+            <div className="space-y-6 dashboard-print-area">
+              <div className="mb-6">
+                <h1 className="text-2xl font-bold text-slate-900">Rapport statistique – MediAgenda</h1>
+                <p className="mt-2 text-sm text-slate-600">Période : {({today: "Aujourd’hui", week: "7 derniers jours", month: "Ce mois", year: "Cette année", all: "Toute la période"})[dashboardPeriod]}</p>
+                <p className="text-sm text-slate-500">Date d’impression : {new Date().toLocaleDateString("fr-FR")}</p>
+              </div>
+            <section className='flex flex-wrap gap-2 dashboard-print-controls'>
               {[{id:'today',label:'Aujourd’hui'},{id:'week',label:'7 derniers jours'},{id:'month',label:'Ce mois'},{id:'year',label:'Cette année'},{id:'all',label:'Toute la période'}].map(period => <button key={period.id} onClick={() => setDashboardPeriod(period.id)} className={'rounded-xl px-4 py-2 text-sm font-medium ' + (dashboardPeriod === period.id ? 'bg-blue-600 text-white' : 'border bg-white text-slate-600')}>{period.label}</button>)}
             </section>
             <section className='grid grid-cols-1 gap-4 sm:grid-cols-3'>
@@ -612,7 +629,8 @@ function App() {
               <div className='rounded-2xl border bg-white p-5 shadow-sm'><h3 className='mb-5 font-bold'>Répartition par âge</h3><div className='space-y-5'>{dashboardAgeCounts.map(item => {const total=Math.max(dashboardAgeCounts.reduce((sum,x)=>sum+x.count,0),1);const percentage=Math.round(item.count/total*100);return <div key={item.label}><div className='mb-2 flex items-center justify-between gap-3 text-sm'><span className='font-medium text-slate-700'>{item.label}</span><strong className='shrink-0'>{item.count} ({percentage}%)</strong></div><div className='h-3 overflow-hidden rounded-full bg-slate-100'><div className='h-full rounded-full bg-cyan-500 transition-all' style={{width:percentage+'%'}} /></div></div>})}</div></div>
               <div className='rounded-2xl border bg-white p-5 shadow-sm lg:col-span-2'><h3 className='mb-5 font-bold'>Répartition par adresse / foyer</h3>{dashboardAddressCounts.length ? <div className='space-y-5'>{dashboardAddressCounts.map(item => {const maxCount=Math.max(...dashboardAddressCounts.map(x=>x.count),1);const percentage=Math.round(item.count/maxCount*100);return <div key={item.address}><div className='mb-2 flex items-center justify-between gap-3 text-sm'><span className='font-medium text-slate-700'>{item.address}</span><strong className='shrink-0'>{item.count} patient(s)</strong></div><div className='h-3 overflow-hidden rounded-full bg-slate-100'><div className='h-full rounded-full bg-indigo-500 transition-all' style={{width:percentage+'%'}} /></div></div>})}</div> : <p className='text-sm text-slate-500'>Aucune adresse renseignée.</p>}</div>
             </section>
-          </div>
+            </div>
+          </>
         ) : active === 'Agenda' ? (
           <>
             <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
@@ -728,6 +746,9 @@ function App() {
                   <label className='text-sm font-medium text-slate-700'>Deuxième téléphone (facultatif)
                     <input value={patientForm.secondaryPhone || ''} onChange={e => setPatientForm(old => ({...old,secondaryPhone:e.target.value}))} className='mt-1 w-full rounded-lg border border-slate-300 p-2.5' placeholder='Deuxième numéro' />
                   </label>
+                  <label className='text-sm font-medium text-slate-700'>E-mail (facultatif)
+                    <input type='email' value={patientForm.email || ''} onChange={e => setPatientForm(old => ({...old,email:e.target.value}))} className='mt-1 w-full rounded-lg border border-slate-300 p-2.5' placeholder='exemple@domaine.com' />
+                  </label>
                   <label className='text-sm font-medium text-slate-700'>Date de naissance
                     <input type='date' value={patientForm.birthDate} onChange={e => setPatientForm(old => ({...old,birthDate:e.target.value}))} className='mt-1 w-full rounded-lg border border-slate-300 p-2.5' />
                   </label>
@@ -756,7 +777,7 @@ function App() {
                   <div>
                     <h3 className='font-semibold text-slate-900'>{patient.name}</h3>
                     <p className='mt-1 text-sm text-slate-500'>{patient.phone || 'Téléphone non renseigné'}{patient.birthDate ? ' · Né(e) le ' + patient.birthDate : ''}</p>
-                    <p className='mt-1 text-sm text-slate-500'>{[patient.gender,patient.address].filter(Boolean).join(' · ')}</p>
+                    <p className='mt-1 text-sm text-slate-500'>{[patient.gender,patient.address,patient.email].filter(Boolean).join(' · ')}</p>
                   </div>
                   <div className='flex gap-2'>
                     <button onClick={() => openEditPatientForm(patient)} className='rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700'>Modifier</button>
@@ -867,6 +888,7 @@ function App() {
                     {appointment.smsDraft ? <p className='text-sm font-medium text-green-700'>SMS : brouillon enregistré</p> : null}
                     <div className='flex flex-wrap gap-2'>
                       {appointment.phone ? <a href={'sms:' + appointment.phone + '?body=' + encodeURIComponent(selectedSmsAppointmentId === appointment.id ? smsMessage : (appointment.smsDraft || ('Bonjour ' + appointment.name + ', nous vous rappelons votre rendez-vous du ' + appointment.date + ' à ' + appointment.time + '.' + (appointment.exams && appointment.exams.length > 0 ? ' Pensez à apporter : ' + appointment.exams.join(', ') + '.' : ''))))} className='rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white'>SMS</a> : null}
+                      {patients.find(patient => patient.id === appointment.patientId)?.email ? <a href={'mailto:' + patients.find(patient => patient.id === appointment.patientId)?.email + '?subject=' + encodeURIComponent('Rappel de rendez-vous') + '&body=' + encodeURIComponent(selectedEmailAppointmentId === appointment.id ? emailMessage : (appointment.emailDraft || ('Bonjour ' + appointment.name + ', nous vous rappelons votre rendez-vous prévu le ' + appointment.date + ' à ' + appointment.time + '. Nous vous remercions de votre ponctualité. Cordialement.')))} className='rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white'>E-mail</a> : null}
                       {appointment.phone ? <a href={'tel:' + appointment.phone} className='rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white'>☎ Appeler</a> : null}
                       {patients.find(patient => patient.id === appointment.patientId)?.secondaryPhone ? <><p className='w-full text-sm text-slate-500'>Deuxième numéro : {patients.find(patient => patient.id === appointment.patientId)?.secondaryPhone}</p><a href={'sms:' + patients.find(patient => patient.id === appointment.patientId)?.secondaryPhone + '?body=' + encodeURIComponent(selectedSmsAppointmentId === appointment.id ? smsMessage : (appointment.smsDraft || ('Bonjour ' + appointment.name + ', nous vous rappelons votre rendez-vous du ' + appointment.date + ' à ' + appointment.time + '.')))} className='rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white'>SMS – 2e numéro</a><a href={'tel:' + patients.find(patient => patient.id === appointment.patientId)?.secondaryPhone} className='rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white'>☎ Appeler – 2e numéro</a></> : null}
                     </div>
@@ -880,6 +902,9 @@ function App() {
                       </div>
                     ) : null}
                     {smsSaveNotice === appointment.id ? <p className='text-sm font-medium text-green-700'>Brouillon enregistré avec succès !</p> : null}
+                    {patients.find(patient => patient.id === appointment.patientId)?.email ? <button type='button' onClick={() => { setSelectedEmailAppointmentId(appointment.id); setEmailMessage(appointment.emailDraft || ('Bonjour ' + appointment.name + ', nous vous rappelons votre rendez-vous prévu le ' + appointment.date + ' à ' + appointment.time + '. Merci de votre ponctualité. Cordialement.')); }} className='rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white'>{appointment.emailDraft ? 'Modifier le brouillon e-mail' : 'Préparer le rappel e-mail'}</button> : null}
+                    {selectedEmailAppointmentId === appointment.id ? <div className='space-y-3 rounded-lg border border-indigo-200 bg-indigo-50 p-4'><label className='block text-sm font-medium text-slate-700'>Modifier le contenu de l’e-mail</label><textarea value={emailMessage} onChange={event => setEmailMessage(event.target.value)} rows={4} className='w-full rounded-lg border border-slate-300 bg-white p-3 text-sm' /><button type='button' onClick={async event => { event.preventDefault(); event.stopPropagation(); const updated = appointments.map(a => a.id === appointment.id ? { ...a, emailDraft: emailMessage } : a); try { await saveAppointments(updated); setAppointments(updated); setSelectedEmailAppointmentId(null); setEmailSaveNotice(appointment.id); setTimeout(() => setEmailSaveNotice(null), 3000); } catch (error) { console.error(error); alert('Erreur lors de l’enregistrement du brouillon e-mail.'); } }} className='rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white'>Enregistrer le brouillon e-mail</button></div> : null}
+                    {emailSaveNotice === appointment.id ? <p className='text-sm font-medium text-green-700'>Brouillon e-mail enregistré avec succès !</p> : null}
                   </div>
                 ))}
               </div>
@@ -890,12 +915,23 @@ function App() {
     <h3 className="text-xl font-semibold text-slate-900">Assistant vocal</h3>
     <p className="mt-1 text-sm text-slate-500">Dictez les informations du rendez-vous. Vous pourrez relire et corriger la transcription.</p>
   </div>
-  <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900">
-    Confidentialité : l’audio est transmis via votre fonction Netlify au service OpenAI pour transcription. Les noms, numéros de téléphone et informations médicales dictés sont donc transmis à ce service. Assurez-vous que cet usage est autorisé et conforme à vos obligations de confidentialité.
-  </div>
+
   <div>
     <label className="mb-2 block text-sm font-medium text-slate-700">Code d’accès</label>
     <input type="password" autoComplete="off" value={voiceAccessCode} onChange={e => setVoiceAccessCode(e.target.value)} placeholder="Saisissez votre code d’accès" className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
+  </div>
+  <div className="rounded-xl border border-cyan-200 bg-cyan-50 p-4">
+    <h4 className="font-semibold text-cyan-900">Guide vocal – Nouveau patient</h4>
+    <p className="mt-1 text-sm text-cyan-800">Dictez les informations dans cet ordre, en marquant une courte pause entre chaque élément :</p>
+    <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm text-slate-700">
+      <li>Nom et prénom du patient</li>
+      <li>Numéro de téléphone principal</li>
+      <li>Deuxième numéro de téléphone (facultatif)</li>
+      <li>Date de naissance (jour, mois et année)</li>
+      <li>Sexe : homme ou femme</li>
+      <li>Adresse du patient</li>
+    </ol>
+    <p className="mt-2 text-xs text-cyan-800">Exemple : « Nouveau patient, nom..., prénom..., téléphone..., date de naissance..., sexe..., adresse... »</p>
   </div>
   <div className="flex flex-wrap gap-3">
     <button type="button" onClick={startVoiceRecording} disabled={voiceRecording || voiceTranscribing} className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-40">Démarrer l’enregistrement</button>
@@ -904,6 +940,19 @@ function App() {
   {voiceRecording ? <p className="text-sm font-medium text-red-600">● Enregistrement en cours…</p> : null}
   {voiceTranscribing ? <p className="text-sm text-blue-700">Envoi et transcription en cours…</p> : null}
   {voiceMessage ? <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-700">{voiceMessage}</p> : null}
+  <div className="rounded-xl border border-blue-200 bg-blue-50 p-4">
+    <h4 className="font-semibold text-blue-900">Guide vocal – Nouveau rendez-vous</h4>
+    <p className="mt-1 text-sm text-blue-800">Pour faciliter le préremplissage, dictez les informations dans cet ordre :</p>
+    <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm text-slate-700">
+      <li>Nom et prénom du patient</li>
+      <li>Numéro de téléphone, si le patient n’est pas déjà enregistré</li>
+      <li>Motif du rendez-vous (consultation, contrôle, suivi, etc.)</li>
+      <li>Date du rendez-vous (jour, mois et année)</li>
+      <li>Heure du rendez-vous</li>
+      <li>Durée prévue en minutes</li>
+    </ol>
+    <p className="mt-2 text-xs text-blue-800">Exemple : « Rendez-vous pour [nom et prénom], téléphone [numéro], motif [motif], le [date] à [heure], durée [30 minutes]. »</p>
+  </div>
   <div>
     <label className="mb-2 block text-sm font-medium text-slate-700">Texte transcrit (modifiable)</label>
     <textarea value={voiceTranscript} onChange={e => setVoiceTranscript(e.target.value)} rows={7} placeholder="La transcription apparaîtra ici. Relisez-la et corrigez-la avant de l’utiliser." className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
