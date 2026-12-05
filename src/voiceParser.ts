@@ -98,6 +98,12 @@ function toPhone(segment: string) {
   return digits.length === 10 && digits.startsWith("0") ? digits : ""
 }
 
+function isDigitsOnly(value: string) {
+  if (value.length === 0) return false
+  for (const char of value) if (char < "0" || char > "9") return false
+  return true
+}
+
 function parseBirthDate(text: string) {
   const months: Record<string, string> = { janvier: "01", fevrier: "02", mars: "03", avril: "04", mai: "05", juin: "06", juillet: "07", aout: "08", septembre: "09", octobre: "10", novembre: "11", decembre: "12" }
   let birthDate = ""
@@ -117,11 +123,16 @@ function parseBirthDate(text: string) {
       const year = Number(parts[2])
       if (day >= 1 && day <= 31 && month >= 1 && month <= 12) birthDate = year + "-" + String(month).padStart(2, "0") + "-" + String(day).padStart(2, "0")
     }
-    const monthName = trimEdges(words[k + 1] || "")
-    const yearWord = trimEdges(words[k + 2] || "")
-    if (months[monthName] && token.length >= 1 && token.length <= 2 && yearWord.length === 4 && !isNaN(Number(token)) && !isNaN(Number(yearWord))) {
+    const nextWord = trimEdges(words[k + 1] || "")
+    const lastWord = trimEdges(words[k + 2] || "")
+    if (isDigitsOnly(token) && token.length <= 2 && isDigitsOnly(nextWord) && nextWord.length <= 2 && isDigitsOnly(lastWord) && lastWord.length === 4) {
       const day = Number(token)
-      if (day >= 1 && day <= 31) birthDate = yearWord + "-" + months[monthName] + "-" + String(day).padStart(2, "0")
+      const month = Number(nextWord)
+      if (day >= 1 && day <= 31 && month >= 1 && month <= 12) birthDate = lastWord + "-" + String(month).padStart(2, "0") + "-" + String(day).padStart(2, "0")
+    }
+    if (months[nextWord] && isDigitsOnly(token) && token.length >= 1 && token.length <= 2 && isDigitsOnly(lastWord) && lastWord.length === 4) {
+      const day = Number(token)
+      if (day >= 1 && day <= 31) birthDate = lastWord + "-" + months[nextWord] + "-" + String(day).padStart(2, "0")
     }
   }
   return birthDate
@@ -150,7 +161,7 @@ function emailFromWords(segment: string) {
     else if (w === "point") result += "."
     else if (w === "tiret") result += "-"
     else if (w === "underscore") result += "_"
-    else result += w
+    else result += w.split(".").filter(piece => piece !== "" && piece !== "point").join(".")
   }
   const at = result.indexOf("@")
   return at > 0 && result.slice(at).includes(".") ? result : ""
