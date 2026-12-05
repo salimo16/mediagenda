@@ -874,17 +874,19 @@ function App() {
     <input type="password" autoComplete="off" value={voiceAccessCode} onChange={e => setVoiceAccessCode(e.target.value)} placeholder="Saisissez votre code d’accès" className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
   </div>
   <div className="rounded-xl border border-cyan-200 bg-cyan-50 p-4">
-    <h4 className="font-semibold text-cyan-900">Guide vocal – Nouveau patient</h4>
-    <p className="mt-1 text-sm text-cyan-800">Dictez les informations dans cet ordre, en marquant une courte pause entre chaque élément :</p>
+    <h4 className="font-semibold text-cyan-900">Guide vocal – Nouvelle fiche patient</h4>
+    <p className="mt-1 text-sm text-cyan-800">Appuyez sur « Démarrer l’enregistrement », parlez distinctement, puis dites le mot-clé avant chaque information, avec une courte pause entre chacune :</p>
     <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm text-slate-700">
-      <li>Nom et prénom du patient</li>
-      <li>Numéro de téléphone principal</li>
-      <li>Deuxième numéro de téléphone (facultatif)</li>
-      <li>Date de naissance (jour, mois et année)</li>
-      <li>Sexe : homme ou femme</li>
-      <li>Adresse du patient</li>
+      <li>« Nouveau patient » puis le nom et le prénom</li>
+      <li>« Téléphone » puis le numéro, sans pause au milieu</li>
+      <li>« Deuxième téléphone » puis le numéro (facultatif)</li>
+      <li>« Né le » puis la date de naissance, par exemple « 12 mars 1985 »</li>
+      <li>« Sexe » puis « masculin » ou « féminin »</li>
+      <li>« Adresse » puis l’adresse du patient</li>
+      <li>« Adresse email » puis l’e-mail (facultatif) : dites « arobase » pour @ et « point » pour le point</li>
     </ol>
-    <p className="mt-2 text-xs text-cyan-800">Exemple : « Nouveau patient, nom..., prénom..., téléphone..., date de naissance..., sexe..., adresse... »</p>
+    <p className="mt-2 text-xs text-cyan-800">Exemple : « Nouveau patient Karim Test, téléphone 0550123456, né le 12 mars 1985, sexe masculin, adresse 12 rue des Lilas Alger, adresse email karim arobase exemple point com. »</p>
+    <p className="mt-2 text-xs text-cyan-800">Avant de cliquer sur « Préremplir une fiche patient », relisez le texte transcrit ci-dessous et corrigez-le si un mot est mal compris. Vérifiez ensuite la fiche avant de l’enregistrer.</p>
   </div>
   <div className="flex flex-wrap gap-3">
     <button type="button" onClick={startVoiceRecording} disabled={voiceRecording || voiceTranscribing} className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-40">Démarrer l’enregistrement</button>
@@ -895,16 +897,13 @@ function App() {
   {voiceMessage ? <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-700">{voiceMessage}</p> : null}
   <div className="rounded-xl border border-blue-200 bg-blue-50 p-4">
     <h4 className="font-semibold text-blue-900">Guide vocal – Nouveau rendez-vous</h4>
-    <p className="mt-1 text-sm text-blue-800">Pour faciliter le préremplissage, dictez les informations dans cet ordre :</p>
+    <p className="mt-1 text-sm text-blue-800">Dictez seulement le patient et son téléphone, avec une courte pause entre les deux :</p>
     <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm text-slate-700">
-      <li>Nom et prénom du patient</li>
-      <li>Numéro de téléphone, si le patient n’est pas déjà enregistré</li>
-      <li>Motif du rendez-vous (consultation, contrôle, suivi, etc.)</li>
-      <li>Date du rendez-vous (jour, mois et année)</li>
-      <li>Heure du rendez-vous</li>
-      <li>Durée prévue en minutes</li>
+      <li>« Rendez-vous pour » puis le nom et le prénom du patient</li>
+      <li>« Téléphone » puis le numéro (inutile si le patient est déjà enregistré)</li>
     </ol>
-    <p className="mt-2 text-xs text-blue-800">Exemple : « Rendez-vous pour [nom et prénom], téléphone [numéro], motif [motif], le [date] à [heure], durée [30 minutes]. »</p>
+    <p className="mt-2 text-xs text-blue-800">Exemple : « Rendez-vous pour Karim Test, téléphone 0550123456. »</p>
+    <p className="mt-2 text-xs text-blue-800">Le formulaire s’ouvre avec le nom et le téléphone. Choisissez ensuite à la main le motif, la date, l’heure et la durée, puis enregistrez.</p>
   </div>
   <div>
     <label className="mb-2 block text-sm font-medium text-slate-700">Texte transcrit (modifiable)</label>
